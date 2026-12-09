@@ -6,6 +6,7 @@ export const translations = {
       home: 'Home',
       about: 'About',
       writing: 'Writing',
+      feed: 'Feed',
       tags: 'Tags',
     },
     common: {
@@ -49,6 +50,7 @@ export const translations = {
       home: 'ホーム',
       about: 'アバウト',
       writing: 'ライティング',
+      feed: 'フィード',
       tags: 'タグ',
     },
     common: {
@@ -92,6 +94,7 @@ export const translations = {
       home: '首页',
       about: '关于',
       writing: '写作',
+      feed: '订阅',
       tags: '标签',
     },
     common: {
@@ -135,6 +138,7 @@ export const translations = {
       home: '首頁',
       about: '關於',
       writing: '寫作',
+      feed: '訂閱',
       tags: '標籤',
     },
     common: {

@@ -1,0 +1,44 @@
+name: Refresh feed
+
+on:
+  schedule:
+    # Content publishes do not rebuild the site, so refresh the feed hourly.
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  feed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm ci
+      - run: node scripts/generate-feed.mjs
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: Parse config
+        run: |
+          CONFIG='${{ secrets.CONFIG }}'
+          echo "$CONFIG" | jq -r 'to_entries | .[] | "\(.key)=\(.value)"' >> $GITHUB_ENV
+          echo "$CONFIG" | jq -r '.[]' | while read -r value; do
+            [ -n "$value" ] && echo "::add-mask::$value"
+          done
+      - name: Upload feed
+        run: |
+          aws s3 cp dist/feed.xml "s3://$WEB_BUCKET_NAME/feed.xml" \
+            --content-type "application/atom+xml" \
+            --cache-control "public, max-age=3600"
+      - name: Invalidate feed
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" \
+            --paths "/feed.xml" \
+            --no-cli-pager

@@ -12,7 +12,7 @@ export default function Header() {
 
   const cleanPath = removeLanguageFromPath(pathname);
 
-  const navigation = [
+  const navigation: { name: string; href: string; active: boolean; external?: boolean }[] = [
     {
       name: t.nav.about,
       href: addLanguageToPath('/', currentLanguage),
@@ -27,6 +27,12 @@ export default function Header() {
       name: t.nav.tags,
       href: addLanguageToPath('/tags', currentLanguage),
       active: cleanPath === '/tags' || cleanPath.startsWith('/tags/')
+    },
+    {
+      name: t.nav.feed,
+      href: '/feed.xml',
+      external: true,
+      active: false
     },
   ];
 
@@ -49,20 +55,30 @@ export default function Header() {
         </div>
 
         {/* Navigation */}
-        <nav className="flex items-center space-x-6">
-          {navigation.map((item) => (
-            <Link
-              key={item.name}
-              to={item.href}
-              className={`text-sm font-medium transition-colors hover:text-foreground/80 ${
-                item.active
-                  ? 'text-foreground'
-                  : 'text-muted-foreground'
-              }`}
-            >
-              {item.name}
-            </Link>
-          ))}
+        <nav className="flex items-center space-x-4 sm:space-x-6">
+          {navigation.map((item) =>
+            item.external ? (
+              <a
+                key={item.name}
+                href={item.href}
+                className="text-sm font-medium text-muted-foreground transition-colors hover:text-foreground/80"
+              >
+                {item.name}
+              </a>
+            ) : (
+              <Link
+                key={item.name}
+                to={item.href}
+                className={`text-sm font-medium transition-colors hover:text-foreground/80 ${
+                  item.active
+                    ? 'text-foreground'
+                    : 'text-muted-foreground'
+                }`}
+              >
+                {item.name}
+              </Link>
+            )
+          )}
         </nav>
 
         {/* Language Switcher */}

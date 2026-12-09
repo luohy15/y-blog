@@ -36,6 +36,15 @@ aws s3 sync "$STATIC_DIR" "s3://$WEB_BUCKET_NAME" \
 
 echo "Static files deployed!"
 
+# The feed needs an explicit content type; it is regenerated hourly too.
+if [ -f "$STATIC_DIR/feed.xml" ]; then
+    aws s3 cp "$STATIC_DIR/feed.xml" "s3://$WEB_BUCKET_NAME/feed.xml" \
+        $PROFILE_FLAG \
+        --content-type "application/atom+xml" \
+        --cache-control "public, max-age=3600"
+    echo "Feed uploaded"
+fi
+
 # Invalidate CloudFront cache
 if [ -n "$CLOUDFRONT_DISTRIBUTION_ID" ]; then
     echo "Invalidating CloudFront cache..."
