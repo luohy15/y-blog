@@ -34,7 +34,7 @@ jobs:
       - name: Upload feed
         run: |
           aws s3 cp dist/feed.xml "s3://$WEB_BUCKET_NAME/feed.xml" \
-            --content-type "application/atom+xml" \
+            --content-type "application/atom+xml; charset=utf-8" \
             --cache-control "public, max-age=3600"
       - name: Invalidate feed
         run: |

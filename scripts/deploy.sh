@@ -40,7 +40,7 @@ echo "Static files deployed!"
 if [ -f "$STATIC_DIR/feed.xml" ]; then
     aws s3 cp "$STATIC_DIR/feed.xml" "s3://$WEB_BUCKET_NAME/feed.xml" \
         $PROFILE_FLAG \
-        --content-type "application/atom+xml" \
+        --content-type "application/atom+xml; charset=utf-8" \
         --cache-control "public, max-age=3600"
     echo "Feed uploaded"
 fi

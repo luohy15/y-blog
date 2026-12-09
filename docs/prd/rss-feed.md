@@ -40,8 +40,11 @@ publishes do not rebuild the site:
 - **Discovery.** An autodiscovery `<link rel="alternate"
   type="application/atom+xml">` in the document head and a Feed nav link on
   every page.
-- **Serving.** `application/atom+xml` with a one-hour cache, from the same host
-  and bucket as the site.
+- **Serving.** `application/atom+xml; charset=utf-8` with a one-hour cache, from
+  the same host and bucket as the site. The explicit charset matters: browsers do
+  not use the XML parser for feed media types, render the body as plain text, and
+  fall back to windows-1252 when the header carries no charset, which garbles the
+  Chinese content.
 
 ## User Stories
 
@@ -87,10 +90,10 @@ publishes do not rebuild the site:
   identical bytes.
 - **Automation.** `npm run build` writes `dist/feed.xml` after `vite build` and
   fails on any fetch or render error, and `scripts/deploy.sh` uploads it with
-  `Content-Type: application/atom+xml` and `max-age=3600`. A separate hourly
-  workflow regenerates and uploads only `/feed.xml` (content publishes do not
-  rebuild the site; about 730 invalidations a month stays within CloudFront's
-  free tier).
+  `Content-Type: application/atom+xml; charset=utf-8` and `max-age=3600`. A
+  separate hourly workflow regenerates and uploads only `/feed.xml` (content
+  publishes do not rebuild the site; about 730 invalidations a month stays within
+  CloudFront's free tier).
 - **Discovery.** A static autodiscovery link in `index.html` and a Feed anchor in
   the header, with `nav.feed` in every language map, pointing at `/feed.xml`.
 - **Not taken:** per-language feeds, tag feeds, JSON Feed, a `/rss.xml` alias.
@@ -107,7 +110,7 @@ Run from the worktree root; network access to `cdn.luohy15.com` is required.
 | F4 | `renderEntryContent` absolutizes relative markdown and raw HTML images, drops h1, and keeps body text. |
 | F5 | Generating twice yields identical bytes (`sha256sum`). |
 | F6 | Autodiscovery link is present in `index.html` and `dist/index.html`; the header anchors to `/feed.xml`; `nav.feed` exists in all four language maps. |
-| D1 | `curl -sSI https://luohy15.com/feed.xml` returns 200 with `content-type: application/atom+xml` and `cache-control: public, max-age=3600`. |
+| D1 | `curl -sSI https://luohy15.com/feed.xml` returns 200 with `content-type: application/atom+xml; charset=utf-8` and `cache-control: public, max-age=3600`. |
 | D2 | The live feed parses with `xmllint` and has 20 entries. |
 | D3 | The first entry's alternate link and first image source both return 200. |
 
