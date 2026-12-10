@@ -1,11 +1,11 @@
-import { useState, useEffect, useMemo } from 'react';
+import { lazy, Suspense, useState, useEffect, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { getBlogPost, formatDate, getPostHref, getDateSegments, getPostHistoryUrl } from '@/lib/blog';
 import { LanguageCode } from '@/lib/language';
 import { getTranslation } from '@/lib/translations';
 import { getTagHref, relatedGroups } from '@/lib/tags';
 import Markdown from '@/components/Markdown';
-import { LazyCommentSection } from '@/components/CommentSection';
+import type { CommentSectionProps } from '@/components/CommentSection';
 import ViewAsMarkdownLink from '@/components/ViewAsMarkdownLink';
 import TOCDesktop from '@/components/TOCDesktop';
 import ArticleNavDesktop from '@/components/ArticleNavDesktop';
@@ -13,6 +13,52 @@ import PostMobileNav from '@/components/PostMobileNav';
 import { extractTocFromMarkdown } from '@/lib/toc';
 import type { BlogPost } from '@/lib/blog';
 import type { TocItem } from '@/lib/toc';
+
+const CommentSection = lazy(() => import('@/components/CommentSection'));
+const COMMENT_LAZY_ROOT_MARGIN = '400px 0px';
+
+function LazyCommentSection(props: CommentSectionProps) {
+  const containerRef = useRef<HTMLElement | null>(null);
+  const [activated, setActivated] = useState(false);
+
+  useEffect(() => {
+    if (activated) return;
+    const node = containerRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setActivated(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setActivated(true);
+      },
+      { rootMargin: COMMENT_LAZY_ROOT_MARGIN },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [activated]);
+
+  const placeholder = (
+    <section
+      ref={activated ? undefined : containerRef}
+      aria-labelledby="comments-heading"
+      className="bg-card rounded-lg border shadow-sm p-4 sm:p-6 lg:p-8"
+    >
+      <h2 id="comments-heading" className="text-xl font-bold text-foreground mb-4">
+        {getTranslation(props.language, 'comments.title')}
+      </h2>
+      <p className="text-sm text-muted-foreground">{getTranslation(props.language, 'comments.loading')}</p>
+    </section>
+  );
+
+  if (!activated) return placeholder;
+
+  return (
+    <Suspense fallback={placeholder}>
+      <CommentSection {...props} />
+    </Suspense>
+  );
+}
 
 interface PostPageProps {
   slug?: string;

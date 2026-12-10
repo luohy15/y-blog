@@ -1,17 +1,39 @@
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
 import rehypeRaw from 'rehype-raw';
-import rehypeKatex from 'rehype-katex';
-import type { Element, Root } from 'hast';
-import { visit } from 'unist-util-visit';
-import 'katex/dist/katex.min.css';
-import { Components } from 'react-markdown';
-import { useMemo } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { generateSlug } from '@/lib/toc';
 import { opensInNewTab } from '@/lib/links';
-import JsonDisplay from './JsonDisplay';
 import { ImageGalleryProvider, useGallery } from './Lightbox';
+
+const JsonDisplay = lazy(() => import('./JsonDisplay'));
+
+interface MathPlugins {
+  remarkPlugins: NonNullable<Options['remarkPlugins']>;
+  rehypePlugins: NonNullable<Options['rehypePlugins']>;
+}
+
+let cachedMathPlugins: MathPlugins | null = null;
+let mathPluginsPromise: Promise<MathPlugins> | null = null;
+
+function loadMathPlugins(): Promise<MathPlugins> {
+  if (cachedMathPlugins) return Promise.resolve(cachedMathPlugins);
+  if (!mathPluginsPromise) {
+    mathPluginsPromise = import('@/lib/markdown-math')
+      .then((mod) => {
+        cachedMathPlugins = {
+          remarkPlugins: mod.mathRemarkPlugins,
+          rehypePlugins: mod.mathRehypePlugins,
+        };
+        return cachedMathPlugins;
+      })
+      .catch((error) => {
+        mathPluginsPromise = null;
+        throw error;
+      });
+  }
+  return mathPluginsPromise;
+}
 
 interface MarkdownProps {
   content: string;
@@ -201,7 +223,17 @@ const markdownComponents: Components = {
     if (className?.includes('json-display-placeholder')) {
       const url = (props as Record<string, unknown>)['data-json-display'] as string;
       if (url) {
-        return <JsonDisplay url={url} className="my-6" />;
+        return (
+          <Suspense
+            fallback={
+              <div className="my-6 py-8 text-center text-sm text-muted-foreground">
+                Loading...
+              </div>
+            }
+          >
+            <JsonDisplay url={url} className="my-6" />
+          </Suspense>
+        );
       }
     }
     // Regular div
@@ -212,11 +244,13 @@ const markdownComponents: Components = {
     const url = typeof src === 'string' ? src : '';
     const index = url ? images.indexOf(url) : -1;
     const clickable = index >= 0;
+    const isFirstImage = index === 0;
     return (
       <img
         src={url || undefined}
         alt={alt}
-        loading="lazy"
+        loading={isFirstImage ? 'eager' : 'lazy'}
+        fetchPriority={isFirstImage ? 'high' : undefined}
         className={`rounded-md max-w-full h-auto my-4 ${clickable ? 'cursor-zoom-in' : ''} ${className ?? ''}`.trim()}
         onClick={clickable ? () => open(index) : undefined}
         {...props}
@@ -275,30 +309,40 @@ function parseShortcodes(content: string): string {
   return processedContent;
 }
 
-// KaTeX ignores \newline at the top level of display math (it only emits a
-// MathML hint, so the formula stays on one line). The math posts use \newline
-// to stack derivation steps, so wrap each parsed display-math node in aligned,
-// where \\ is a real line break. Runs on the hast node, not the raw source, so
-// code fences and other $$ literals are left alone. Inline math is untouched.
-function rehypeDisplayLineBreaks() {
-  return (tree: Root) => {
-    visit(tree, 'element', (element: Element) => {
-      const classes = element.properties?.className;
-      if (!Array.isArray(classes) || !classes.includes('math-display')) return;
-      const child = element.children[0];
-      if (!child || child.type !== 'text' || !child.value.includes('\\newline')) return;
-      child.value = `\\begin{aligned}\n${child.value.replace(/\\newline/g, '\\\\')}\n\\end{aligned}`;
-    });
-  };
-}
-
 export default function Markdown({ content, className = '', safe = false }: MarkdownProps) {
   const processedContent = safe ? content : parseShortcodes(content);
+  const hasMath = typeof processedContent === 'string' && processedContent.includes('$$');
+  const [mathPlugins, setMathPlugins] = useState<MathPlugins | null>(() => cachedMathPlugins);
+
+  useEffect(() => {
+    if (!hasMath || mathPlugins) return;
+    let cancelled = false;
+    loadMathPlugins()
+      .then((loaded) => {
+        if (!cancelled) setMathPlugins(loaded);
+      })
+      .catch((error) => {
+        console.error('Failed to load math plugins:', error);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasMath, mathPlugins]);
 
   const images = useMemo(
     () => (typeof processedContent === 'string' ? extractImageUrls(processedContent) : []),
     [processedContent],
   );
+
+  const remarkPlugins = useMemo(
+    () => (hasMath && mathPlugins ? [remarkGfm, ...mathPlugins.remarkPlugins] : [remarkGfm]),
+    [hasMath, mathPlugins],
+  );
+
+  const rehypePlugins = useMemo(() => {
+    const base = safe ? [] : [rehypeRaw];
+    return hasMath && mathPlugins ? [...base, ...mathPlugins.rehypePlugins] : base;
+  }, [safe, hasMath, mathPlugins]);
 
   // Add error boundary and validation for content
   if (!processedContent || typeof processedContent !== 'string') {
@@ -310,8 +354,8 @@ export default function Markdown({ content, className = '', safe = false }: Mark
     <div className={`prose prose-slate max-w-none ${className}`}>
       <ImageGalleryProvider images={images}>
         <ReactMarkdown
-          remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
-          rehypePlugins={safe ? [rehypeDisplayLineBreaks, rehypeKatex] : [rehypeRaw, rehypeDisplayLineBreaks, rehypeKatex]}
+          remarkPlugins={remarkPlugins}
+          rehypePlugins={rehypePlugins}
           components={markdownComponents}
         >
           {processedContent}

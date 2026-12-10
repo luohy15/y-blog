@@ -13,7 +13,7 @@ import {
   type ThreadComment,
 } from '@/lib/comments';
 
-interface CommentSectionProps {
+export interface CommentSectionProps {
   slug: string;
   language: LanguageCode;
   articleUrl: string;
@@ -264,47 +264,6 @@ export default function CommentSection({ slug, language, articleUrl }: CommentSe
           </a>
         </div>
       )}
-    </section>
-  );
-}
-
-const LAZY_ROOT_MARGIN = '400px 0px';
-
-export function LazyCommentSection(props: CommentSectionProps) {
-  const containerRef = useRef<HTMLElement | null>(null);
-  const [activated, setActivated] = useState(false);
-
-  useEffect(() => {
-    if (activated) return;
-    const node = containerRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') {
-      setActivated(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setActivated(true);
-      },
-      { rootMargin: LAZY_ROOT_MARGIN },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [activated]);
-
-  if (activated) return <CommentSection {...props} />;
-
-  const text = (key: string) => getTranslation(props.language, key);
-
-  return (
-    <section
-      ref={containerRef}
-      aria-labelledby="comments-heading"
-      className="bg-card rounded-lg border shadow-sm p-4 sm:p-6 lg:p-8"
-    >
-      <h2 id="comments-heading" className="text-xl font-bold text-foreground mb-4">
-        {text('comments.title')}
-      </h2>
-      <p className="text-sm text-muted-foreground">{text('comments.loading')}</p>
     </section>
   );
 }

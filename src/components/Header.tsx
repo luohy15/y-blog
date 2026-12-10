@@ -47,7 +47,7 @@ export default function Header() {
             className="flex items-center"
           >
             <img
-              src="/favicon.svg"
+              src="/favicon.svg?v=c3d842a9530a"
               alt=""
               className="w-10 h-10 rounded-full"
             />

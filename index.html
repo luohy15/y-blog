@@ -3,12 +3,36 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="preconnect" href="https://cdn.luohy15.com" crossorigin />
     <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=ce577bfbceeb" />
     <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png?v=6b399d6c110d" />
     <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg?v=c3d842a9530a" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=27f4aa03809b" />
     <link rel="alternate" type="application/atom+xml" title="Huayi Luo" href="/feed.xml" />
     <title>Huayi Luo</title>
+    <script>
+      (function () {
+        if (typeof fetch !== 'function') return;
+        var langs = { ja: 1, zhs: 1, zht: 1 };
+        var seg = location.pathname.split('/').filter(Boolean)[0];
+        var lang = langs[seg] ? seg : null;
+        if (!lang) {
+          try {
+            var stored = localStorage.getItem('language');
+            if (stored && langs[stored]) lang = stored;
+          } catch (e) {}
+        }
+        lang = lang || 'en';
+        var base = 'https://cdn.luohy15.com/blog';
+        var url = (lang !== 'en' ? base + '/' + lang + '/index.jsonl' : base + '/index.jsonl') + '?v=' + Date.now();
+        var promise = fetch(url, {
+          cache: 'no-store',
+          headers: { Accept: 'text/plain; charset=utf-8' },
+        });
+        promise.catch(function () {});
+        window.__Y_BLOG_INDEX_BOOTSTRAP__ = { lang: lang, promise: promise };
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

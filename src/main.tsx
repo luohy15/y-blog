@@ -8,27 +8,44 @@ if (typeof window !== 'undefined' && 'scrollRestoration' in window.history) {
   window.history.scrollRestoration = 'manual';
 }
 
-// Google Analytics
+// Google Analytics: define gtag queue stub immediately and defer gtag/js until load + idle
 const GA_MEASUREMENT_ID = import.meta.env.VITE_GA_MEASUREMENT_ID;
 if (GA_MEASUREMENT_ID) {
-  const script = document.createElement('script');
-  script.src = `https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}`;
-  script.async = true;
-  document.head.appendChild(script);
+  window.dataLayer = window.dataLayer || [];
+  if (!window.gtag) {
+    window.gtag = function () {
+      window.dataLayer.push(arguments);
+    };
+  }
+  window.gtag('js', new Date());
+  window.gtag('config', GA_MEASUREMENT_ID);
 
-  script.onload = () => {
-    window.dataLayer = window.dataLayer || [];
-    function gtag(...args: unknown[]) {
-      window.dataLayer.push(args);
-    }
-    gtag('js', new Date());
-    gtag('config', GA_MEASUREMENT_ID);
+  const loadGtag = () => {
+    const script = document.createElement('script');
+    script.src = `https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}`;
+    script.async = true;
+    document.head.appendChild(script);
   };
+
+  const scheduleGtag = () => {
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(loadGtag, { timeout: 2000 });
+    } else {
+      globalThis.setTimeout(loadGtag, 1);
+    }
+  };
+
+  if (document.readyState === 'complete') {
+    scheduleGtag();
+  } else {
+    window.addEventListener('load', scheduleGtag, { once: true });
+  }
 }
 
 declare global {
   interface Window {
     dataLayer: unknown[];
+    gtag?: (...args: unknown[]) => void;
   }
 }
 

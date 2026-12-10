@@ -26,21 +26,44 @@ export function getPostContentUrl(post: BlogPost): string {
   return `${post.url}?v=${encodeURIComponent(post.update_time)}`;
 }
 
+interface BlogIndexBootstrap {
+  lang: LanguageCode;
+  promise: Promise<Response>;
+}
+
+declare global {
+  interface Window {
+    __Y_BLOG_INDEX_BOOTSTRAP__?: BlogIndexBootstrap;
+  }
+}
+
+function consumeIndexBootstrap(requestedLang: LanguageCode): Promise<Response> | null {
+  if (typeof window === 'undefined') return null;
+  const bootstrap = window.__Y_BLOG_INDEX_BOOTSTRAP__;
+  if (!bootstrap || bootstrap.lang !== requestedLang) return null;
+  delete window.__Y_BLOG_INDEX_BOOTSTRAP__;
+  return bootstrap.promise;
+}
+
 export async function getBlogPosts(language?: LanguageCode): Promise<BlogPost[]> {
   try {
     // Construct URL based on language
+    const requestedLang: LanguageCode = language || 'en';
     const baseUrl = 'https://cdn.luohy15.com/blog';
-    const indexUrl = language && language !== 'en'
-      ? `${baseUrl}/${language}/index.jsonl`
+    const indexUrl = requestedLang !== 'en'
+      ? `${baseUrl}/${requestedLang}/index.jsonl`
       : `${baseUrl}/index.jsonl`;
     const url = `${indexUrl}?v=${Date.now()}`;
 
-    const response = await fetch(url, {
-      cache: 'no-store',
-      headers: {
-        'Accept': 'text/plain; charset=utf-8',
-      },
-    });
+    const bootstrapPromise = consumeIndexBootstrap(requestedLang);
+    const response = bootstrapPromise
+      ? await bootstrapPromise
+      : await fetch(url, {
+          cache: 'no-store',
+          headers: {
+            'Accept': 'text/plain; charset=utf-8',
+          },
+        });
 
     if (!response.ok) {
       throw new Error('Failed to fetch blog posts');
