@@ -22,6 +22,14 @@ set -euo pipefail
 #    403/404 -> /index.html 200 override is not just unnecessary, it actively
 #    breaks the Markdown feature's 404 contract (story 23) by turning a
 #    missing `.md` object into a 200 SPA response.
+#  - set HttpVersion to "http2and3" and DefaultCacheBehavior.Compress to true
+#    on the site distribution (while keeping Compress: false on the `*.md` and
+#    `/llms.txt` behaviors, which use CachingDisabled and cannot enable
+#    CloudFront compression).
+#  - when optional CONTENT_CDN_DISTRIBUTION_ID is set, also set HttpVersion to
+#    "http2and3" and DefaultCacheBehavior.Compress to true on the content CDN
+#    distribution (e.g. cdn.luohy15.com) without touching its origins, cache
+#    behaviors, or error responses.
 #
 # All of the above is applied in a single update-distribution call, so the
 # distribution never sits in a state where the origins/behaviors and the
@@ -39,7 +47,9 @@ set -euo pipefail
 #   verified read-only against this account's actual bucket on 2026-09-27;
 #   not hard-coded here since it is account-specific infrastructure data, not
 #   feature logic)
-# Optional env: AWS_PROFILE, CLOUDFRONT_FUNCTION_NAME (default: site-router)
+# Optional env: AWS_PROFILE, CLOUDFRONT_FUNCTION_NAME (default: site-router),
+#   CONTENT_CDN_DISTRIBUTION_ID (optional content CDN distribution ID, e.g.
+#   cdn.luohy15.com, updated for HTTP/2+3 and default compression only)
 #
 # --- Rollback (documentation only; not implemented here, not authorized to run) ---
 # If a rollback is ever authorized, all of the following must land together,
@@ -224,7 +234,7 @@ MD_BEHAVIOR=$(jq -cn --arg originId "$CONTENT_ORIGIN_ID" --arg cachePolicyId "$C
 LLMS_BEHAVIOR=$(echo "$MD_BEHAVIOR" | jq -c '.PathPattern = "/llms.txt"')
 DESIRED_BEHAVIOR_ITEMS=$(jq -cn --argjson md "$MD_BEHAVIOR" --argjson llms "$LLMS_BEHAVIOR" '[$md, $llms] | sort_by(.PathPattern)')
 
-echo "Updating distribution: content origin + *.md/llms.txt behaviors + site-router associations + CustomErrorResponses removal..."
+echo "Updating distribution: content origin + *.md/llms.txt behaviors + site-router associations + CustomErrorResponses removal + HTTP/2+3 & compression..."
 jq \
     --argjson contentOrigin "$DESIRED_CONTENT_ORIGIN" \
     --argjson functionAssociations "$DESIRED_FUNCTION_ASSOCIATIONS" \
@@ -234,22 +244,60 @@ jq \
     | ($dc.Origins.Items | map(select(.Id != $contentOrigin.Id)) + [$contentOrigin]) as $origins
     | ($dc.CacheBehaviors.Items // [] | map(select(.PathPattern != "*.md" and .PathPattern != "/llms.txt")) + $behaviorItems) as $behaviors
     | $dc
+    | .HttpVersion = "http2and3"
     | .Origins = { Quantity: ($origins | length), Items: $origins }
     | .CacheBehaviors = { Quantity: ($behaviors | length), Items: $behaviors }
+    | .DefaultCacheBehavior.Compress = true
     | .DefaultCacheBehavior.FunctionAssociations = $functionAssociations
     | .CustomErrorResponses = { Quantity: 0, Items: [] }
 ' "$CURRENT" > "$NEW_CONFIG"
 
 if diff -q <(jq -S '.DistributionConfig' "$CURRENT") <(jq -S '.' "$NEW_CONFIG") > /dev/null 2>&1; then
     echo "Distribution config already matches desired state — nothing to do."
-    exit 0
+else
+    aws cloudfront update-distribution \
+        $PROFILE_FLAG \
+        --id "$CLOUDFRONT_DISTRIBUTION_ID" \
+        --if-match "$DIST_ETAG" \
+        --distribution-config "file://$NEW_CONFIG" \
+        --no-cli-pager > /dev/null
+
+    echo "Update submitted. CloudFront will propagate the change in a few minutes."
 fi
 
-aws cloudfront update-distribution \
-    $PROFILE_FLAG \
-    --id "$CLOUDFRONT_DISTRIBUTION_ID" \
-    --if-match "$DIST_ETAG" \
-    --distribution-config "file://$NEW_CONFIG" \
-    --no-cli-pager > /dev/null
+# --- 3. Optionally enable HTTP/2+3 and default compression on the content ---
+# --- CDN distribution (e.g. cdn.luohy15.com) without modifying its origins ---
+# --- or cache behaviors.                                                   ---
 
-echo "Update submitted. CloudFront will propagate the change in a few minutes."
+if [ -n "${CONTENT_CDN_DISTRIBUTION_ID:-}" ]; then
+    CONTENT_CURRENT="$WORK_DIR/current-content-cdn-distribution.json"
+    CONTENT_NEW_CONFIG="$WORK_DIR/new-content-cdn-distribution-config.json"
+
+    echo "Fetching current distribution config for content CDN $CONTENT_CDN_DISTRIBUTION_ID..."
+    aws cloudfront get-distribution-config \
+        $PROFILE_FLAG \
+        --id "$CONTENT_CDN_DISTRIBUTION_ID" \
+        --output json > "$CONTENT_CURRENT"
+
+    CONTENT_DIST_ETAG=$(jq -r '.ETag' "$CONTENT_CURRENT")
+
+    echo "Ensuring HTTP/2+3 and default compression on content CDN $CONTENT_CDN_DISTRIBUTION_ID..."
+    jq '
+        .DistributionConfig
+        | .HttpVersion = "http2and3"
+        | .DefaultCacheBehavior.Compress = true
+    ' "$CONTENT_CURRENT" > "$CONTENT_NEW_CONFIG"
+
+    if diff -q <(jq -S '.DistributionConfig' "$CONTENT_CURRENT") <(jq -S '.' "$CONTENT_NEW_CONFIG") > /dev/null 2>&1; then
+        echo "Content CDN distribution config already matches desired state — nothing to do."
+    else
+        aws cloudfront update-distribution \
+            $PROFILE_FLAG \
+            --id "$CONTENT_CDN_DISTRIBUTION_ID" \
+            --if-match "$CONTENT_DIST_ETAG" \
+            --distribution-config "file://$CONTENT_NEW_CONFIG" \
+            --no-cli-pager > /dev/null
+
+        echo "Content CDN update submitted. CloudFront will propagate the change in a few minutes."
+    fi
+fi

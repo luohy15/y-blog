@@ -16,23 +16,34 @@ fi
 
 echo "Deploying to S3 bucket: $WEB_BUCKET_NAME"
 
-# Sync non-HTML files with long cache
+# Sync hashed assets with immutable long cache
+aws s3 sync "$STATIC_DIR" "s3://$WEB_BUCKET_NAME" \
+    $PROFILE_FLAG \
+    --delete \
+    --cache-control "public, max-age=31536000, immutable" \
+    --exclude "*" \
+    --include "assets/*"
+
+# Sync other non-HTML files with long cache
 aws s3 sync "$STATIC_DIR" "s3://$WEB_BUCKET_NAME" \
     $PROFILE_FLAG \
     --delete \
     --cache-control "public, max-age=31536000" \
+    --exclude "assets/*" \
     --exclude "*.html" \
     --exclude "*.txt" \
     --exclude "*.xml"
 
-# Sync HTML files with short cache
+# Sync HTML/TXT/XML files with short cache
 aws s3 sync "$STATIC_DIR" "s3://$WEB_BUCKET_NAME" \
     $PROFILE_FLAG \
     --delete \
     --cache-control "public, max-age=3600" \
+    --exclude "*" \
     --include "*.html" \
     --include "*.txt" \
-    --include "*.xml"
+    --include "*.xml" \
+    --exclude "assets/*"
 
 echo "Static files deployed!"
 
