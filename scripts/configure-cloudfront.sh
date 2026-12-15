@@ -9,13 +9,14 @@ set -euo pipefail
 #    `blog/boston-2026.md` key with no rewriting), CachingDisabled (the
 #    content pipeline already stamps freshness metadata, and luohy15.com must
 #    never itself cache stale content).
-#  - add two cache behaviors targeting that origin: path pattern `*.md` and
-#    the exact path `/llms.txt`.
+#  - add four cache behaviors targeting that origin: path pattern `*.md` and
+#    the exact paths `/llms.txt`, `/robots.txt`, and `/sitemap.xml`.
 #  - create-or-update the `site-router` CloudFront Function (viewer-request,
 #    cloudfront-js-2.0, see cloudfront/site-router.js) and associate it with
-#    the default behavior (SPA fallback for human routes) and both new
-#    behaviors (home/dated/retired-tag routing for `.md` requests; see the
-#    function file's own header for the exact rules), and publish it to LIVE.
+#    the default behavior (SPA fallback for human routes) and all four content
+#    behaviors (home/dated/retired-tag routing for `.md` requests and
+#    pass-through for the other three; see the function file's own header for
+#    the exact rules), and publish it to LIVE.
 #  - remove CustomErrorResponses entirely (Quantity 0): once the function
 #    guarantees every extensionless human route already resolves to
 #    /index.html before the origin sees it, the old distribution-wide
@@ -23,9 +24,9 @@ set -euo pipefail
 #    breaks the Markdown feature's 404 contract (story 23) by turning a
 #    missing `.md` object into a 200 SPA response.
 #  - set HttpVersion to "http2and3" and DefaultCacheBehavior.Compress to true
-#    on the site distribution (while keeping Compress: false on the `*.md` and
-#    `/llms.txt` behaviors, which use CachingDisabled and cannot enable
-#    CloudFront compression).
+#    on the site distribution (while keeping Compress: false on the content
+#    cache behaviors, which use CachingDisabled and cannot enable CloudFront
+#    compression).
 #  - when optional CONTENT_CDN_DISTRIBUTION_ID is set, also set HttpVersion to
 #    "http2and3" and DefaultCacheBehavior.Compress to true on the content CDN
 #    distribution (e.g. cdn.luohy15.com) without touching its origins, cache
@@ -54,12 +55,12 @@ set -euo pipefail
 # --- Rollback (documentation only; not implemented here, not authorized to run) ---
 # If a rollback is ever authorized, all of the following must land together,
 # in one update-distribution call, the same way the forward change did:
-#   1. Remove the content origin and its two cache behaviors (`*.md`,
-#      `/llms.txt`).
+#   1. Remove the content origin and its four cache behaviors (`*.md`,
+#      `/llms.txt`, `/robots.txt`, `/sitemap.xml`).
 #   2. DefaultCacheBehavior.FunctionAssociations back to empty (Quantity 0,
 #      Items []) to disassociate the site-router function from the default
-#      behavior (it has no cache behavior left to run on for the `.md` /
-#      `llms.txt` case once step 1 removes those).
+#      behavior (it has no cache behavior left to run on for the content
+#      routes once step 1 removes those).
 #   3. CustomErrorResponses back to the pre-feature config: 403 and 404 both
 #      -> ResponsePagePath "/index.html", ResponseCode "200".
 # The CloudFront Function resource itself (site-router) can be left in place
@@ -169,8 +170,8 @@ fi
 
 echo "CloudFront function live: $FUNCTION_ARN"
 
-# --- 2. Add the content origin + two behaviors, associate the function, and ---
-# --- remove CustomErrorResponses, in one update-distribution call.         ---
+# --- 2. Add the content origin + four behaviors, associate the function, and ---
+# --- remove CustomErrorResponses, in one update-distribution call.          ---
 
 CURRENT="$WORK_DIR/current-distribution.json"
 NEW_CONFIG="$WORK_DIR/new-distribution-config.json"
@@ -231,18 +232,21 @@ MD_BEHAVIOR=$(jq -cn --arg originId "$CONTENT_ORIGIN_ID" --arg cachePolicyId "$C
         GrpcConfig: { Enabled: false }
     }
 ')
-LLMS_BEHAVIOR=$(echo "$MD_BEHAVIOR" | jq -c '.PathPattern = "/llms.txt"')
-DESIRED_BEHAVIOR_ITEMS=$(jq -cn --argjson md "$MD_BEHAVIOR" --argjson llms "$LLMS_BEHAVIOR" '[$md, $llms] | sort_by(.PathPattern)')
+MANAGED_PATTERNS='["*.md", "/llms.txt", "/robots.txt", "/sitemap.xml"]'
+DESIRED_BEHAVIOR_ITEMS=$(jq -cn --argjson template "$MD_BEHAVIOR" --argjson patterns "$MANAGED_PATTERNS" '
+    $patterns | map(. as $pattern | $template | .PathPattern = $pattern) | sort_by(.PathPattern)
+')
 
-echo "Updating distribution: content origin + *.md/llms.txt behaviors + site-router associations + CustomErrorResponses removal + HTTP/2+3 & compression..."
+echo "Updating distribution: content origin + *.md/llms.txt/robots.txt/sitemap.xml behaviors + site-router associations + CustomErrorResponses removal + HTTP/2+3 & compression..."
 jq \
     --argjson contentOrigin "$DESIRED_CONTENT_ORIGIN" \
     --argjson functionAssociations "$DESIRED_FUNCTION_ASSOCIATIONS" \
     --argjson behaviorItems "$DESIRED_BEHAVIOR_ITEMS" \
+    --argjson managedPatterns "$MANAGED_PATTERNS" \
     '
     .DistributionConfig as $dc
     | ($dc.Origins.Items | map(select(.Id != $contentOrigin.Id)) + [$contentOrigin]) as $origins
-    | ($dc.CacheBehaviors.Items // [] | map(select(.PathPattern != "*.md" and .PathPattern != "/llms.txt")) + $behaviorItems) as $behaviors
+    | ($dc.CacheBehaviors.Items // [] | map(select(.PathPattern as $p | ($managedPatterns | index($p)) | not)) + $behaviorItems) as $behaviors
     | $dc
     | .HttpVersion = "http2and3"
     | .Origins = { Quantity: ($origins | length), Items: $origins }

@@ -1,6 +1,9 @@
 // CloudFront Function (viewer-request, cloudfront-js-2.0 runtime), associated
-// with both the default cache behavior (site S3 origin) and the `*.md` /
-// `/llms.txt` cache behavior (content S3 origin, OriginPath `/blog`).
+// with both the default cache behavior (site S3 origin) and all four content
+// cache behaviors (`*.md`, `/llms.txt`, `/robots.txt`, `/sitemap.xml`; content
+// S3 origin, OriginPath `/blog`). `/robots.txt` and `/sitemap.xml` carry
+// allowed site extensions (`txt`, `xml`) and pass through routeSiteRequest
+// unchanged, like `/llms.txt` does through routeContentRequest.
 //
 // Two independent jobs, split by whether the request is a `.md`/`llms.txt`
 // content request or a normal site request:
