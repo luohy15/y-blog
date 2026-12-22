@@ -1,16 +1,26 @@
-// CloudFront Function (viewer-request, cloudfront-js-2.0 runtime), associated
-// with both the default cache behavior (site S3 origin) and all four content
-// cache behaviors (`*.md`, `/llms.txt`, `/robots.txt`, `/sitemap.xml`; content
-// S3 origin, OriginPath `/blog`). `/robots.txt` and `/sitemap.xml` carry
-// allowed site extensions (`txt`, `xml`) and pass through routeSiteRequest
-// unchanged, like `/llms.txt` does through routeContentRequest.
-// Browser preview for `/feed.xml`: edge content negotiation rewrites a browser
-// request (Accept contains `text/html` and neither `application/atom+xml` nor
-// `application/rss+xml`, case-insensitive) to `/feed-preview.html`, a static
-// self-contained HTML preview of the same entries. Readers, curl, `*/*` and
-// requests without Accept keep `/feed.xml` unchanged. Because the URI rewrite
-// is part of the cache key, the Atom feed and HTML preview are cached
-// separately without adding Accept to the cache policy.
+// CloudFront Function (cloudfront-js-2.0 runtime). Runs as viewer-request on
+// the default cache behavior (site S3 origin) and all four content cache
+// behaviors (`*.md`, `/llms.txt`, `/robots.txt`, `/sitemap.xml`; content S3
+// origin, OriginPath `/blog`), and as viewer-response on the default behavior
+// only. `/robots.txt` and `/sitemap.xml` carry allowed site extensions (`txt`,
+// `xml`) and pass through routeSiteRequest unchanged, like `/llms.txt` does
+// through routeContentRequest.
+//
+// Feed content negotiation (viewer-request): `/feed.xml` is rewritten to the
+// static `/feed-preview.html` preview when the RFC 9110 Accept header gives
+// `text/html` a quality value strictly greater than every XML feed type
+// (`application/atom+xml`, `application/rss+xml`, `application/xml`,
+// `text/xml`), and when a `Sec-Fetch-Mode` header, if present, is `navigate`.
+// Browser navigations select the HTML preview; readers, `*/*`, ties, zero q,
+// curl and missing Accept keep the Atom feed. Only the exact
+// `/feed-preview.html` path bypasses the SPA fallback; other unknown `.html`
+// paths still map to `/index.html`.
+//
+// The URI rewrite is part of the CloudFront cache key, so `/feed.xml` (Atom)
+// and `/feed-preview.html` (HTML) are cached separately without adding Accept
+// to the cache policy. A viewer-response branch adds `Vary: Accept` to both
+// feed responses so browsers and downstream caches do not reuse one
+// representation for another Accept.
 //
 // Two independent jobs, split by whether the request is a `.md`/`llms.txt`
 // content request or a normal site request:
@@ -38,7 +48,7 @@ var RETIRED_TAGS = { 'y-agent': 'ai-agent', 'ai-coding': 'ai-agent' };
 
 var SITE_ALLOWED_EXTENSIONS = [
     'txt', 'js', 'css', 'png', 'svg', 'ico', 'jpg', 'jpeg', 'gif',
-    'webp', 'json', 'xml', 'html', 'woff', 'woff2', 'map', 'pdf',
+    'webp', 'json', 'xml', 'woff', 'woff2', 'map', 'pdf',
 ];
 
 function isContentRequest(uri) {
@@ -111,25 +121,114 @@ function routeContentRequest(request) {
     return request;
 }
 
+function headerValue(headers, name) {
+    if (!headers) {
+        return null;
+    }
+    var target = name.toLowerCase();
+    for (var key in headers) {
+        if (key.toLowerCase() === target && headers[key] && headers[key].value) {
+            return headers[key].value;
+        }
+    }
+    return null;
+}
+
+function parseAccept(value) {
+    var ranges = [];
+    var parts = value.split(',');
+    var i;
+    for (i = 0; i < parts.length; i++) {
+        var params = parts[i].split(';');
+        var range = params[0].trim().toLowerCase();
+        if (!range) {
+            continue;
+        }
+        var q = 1;
+        var j;
+        for (j = 1; j < params.length; j++) {
+            var param = params[j].trim();
+            var equal = param.indexOf('=');
+            if (equal === -1) {
+                continue;
+            }
+            if (param.substring(0, equal).trim().toLowerCase() === 'q') {
+                var parsed = parseFloat(param.substring(equal + 1).trim());
+                if (isNaN(parsed)) {
+                    q = 0;
+                } else {
+                    q = Math.min(1, Math.max(0, parsed));
+                }
+            }
+        }
+        ranges.push({ range: range, q: q });
+    }
+    return ranges;
+}
+
+function matchSpecificity(range, target) {
+    if (range === '*/*') {
+        return 0;
+    }
+    var rangeSlash = range.indexOf('/');
+    var targetSlash = target.indexOf('/');
+    if (rangeSlash === -1 || targetSlash === -1) {
+        return -1;
+    }
+    var rangeType = range.substring(0, rangeSlash);
+    var rangeSubtype = range.substring(rangeSlash + 1);
+    var targetType = target.substring(0, targetSlash);
+    var targetSubtype = target.substring(targetSlash + 1);
+    if (rangeType !== targetType) {
+        return -1;
+    }
+    if (rangeSubtype === '*') {
+        return 1;
+    }
+    return rangeSubtype === targetSubtype ? 2 : -1;
+}
+
+function qualityFor(ranges, target) {
+    var bestSpecificity = -1;
+    var bestQ = 0;
+    var i;
+    for (i = 0; i < ranges.length; i++) {
+        var specificity = matchSpecificity(ranges[i].range, target);
+        if (specificity > bestSpecificity) {
+            bestSpecificity = specificity;
+            bestQ = ranges[i].q;
+        } else if (specificity === bestSpecificity && specificity >= 0 && ranges[i].q > bestQ) {
+            bestQ = ranges[i].q;
+        }
+    }
+    return bestSpecificity >= 0 ? bestQ : 0;
+}
+
 function wantsFeedPreview(headers) {
-    if (!headers || !headers.accept || !headers.accept.value) {
+    var accept = headerValue(headers, 'accept');
+    if (!accept) {
         return false;
     }
-    var accept = headers.accept.value.toLowerCase();
-    if (accept.indexOf('text/html') === -1) {
+    var fetchMode = headerValue(headers, 'sec-fetch-mode');
+    if (fetchMode && fetchMode.toLowerCase() !== 'navigate') {
         return false;
     }
-    if (accept.indexOf('application/atom+xml') !== -1) {
-        return false;
-    }
-    if (accept.indexOf('application/rss+xml') !== -1) {
-        return false;
-    }
-    return true;
+    var ranges = parseAccept(accept);
+    var htmlQ = qualityFor(ranges, 'text/html');
+    var xmlQ = Math.max(
+        qualityFor(ranges, 'application/atom+xml'),
+        qualityFor(ranges, 'application/rss+xml'),
+        qualityFor(ranges, 'application/xml'),
+        qualityFor(ranges, 'text/xml')
+    );
+    return htmlQ > xmlQ;
 }
 
 function routeSiteRequest(request) {
     var uri = request.uri;
+    if (uri === '/feed-preview.html') {
+        return request;
+    }
     var lastSegment = uri.substring(uri.lastIndexOf('/') + 1);
     var dotIndex = lastSegment.lastIndexOf('.');
 
@@ -144,8 +243,21 @@ function routeSiteRequest(request) {
     return request;
 }
 
+function addAcceptVary(request, response) {
+    if (request.uri === '/feed.xml' || request.uri === '/feed-preview.html') {
+        if (!response.headers) {
+            response.headers = {};
+        }
+        response.headers.vary = { value: 'Accept' };
+    }
+    return response;
+}
+
 function handler(event) {
     var request = event.request;
+    if (event.response) {
+        return addAcceptVary(request, event.response);
+    }
     if (isContentRequest(request.uri)) {
         return routeContentRequest(request);
     }

@@ -11,12 +11,15 @@ set -euo pipefail
 #    never itself cache stale content).
 #  - add four cache behaviors targeting that origin: path pattern `*.md` and
 #    the exact paths `/llms.txt`, `/robots.txt`, and `/sitemap.xml`.
-#  - create-or-update the `site-router` CloudFront Function (viewer-request,
-#    cloudfront-js-2.0, see cloudfront/site-router.js) and associate it with
-#    the default behavior (SPA fallback for human routes) and all four content
-#    behaviors (home/dated/retired-tag routing for `.md` requests and
-#    pass-through for the other three; see the function file's own header for
-#    the exact rules), and publish it to LIVE.
+#  - create-or-update the `site-router` CloudFront Function (cloudfront-js-2.0,
+#    see cloudfront/site-router.js) and publish it to LIVE. Associate it as
+#    viewer-request with the default behavior (SPA fallback for human routes
+#    and feed Accept negotiation) and all four content behaviors (home/dated/
+#    retired-tag routing for `.md` requests and pass-through for the other
+#    three; see the function file's own header for the exact rules). Associate
+#    it as viewer-response with the default behavior only, so the `/feed.xml`
+#    and `/feed-preview.html` responses carry `Vary: Accept`; content
+#    behaviors keep only the viewer-request association.
 #  - remove CustomErrorResponses entirely (Quantity 0): once the function
 #    guarantees every extensionless human route already resolves to
 #    /index.html before the origin sees it, the old distribution-wide
@@ -211,11 +214,21 @@ DESIRED_CONTENT_ORIGIN=$(jq -cn --arg id "$CONTENT_ORIGIN_ID" --arg domain "$CON
     }
 ')
 
-DESIRED_FUNCTION_ASSOCIATIONS=$(jq -cn --arg arn "$FUNCTION_ARN" '
+DESIRED_DEFAULT_FUNCTION_ASSOCIATIONS=$(jq -cn --arg arn "$FUNCTION_ARN" '
+    {
+        Quantity: 2,
+        Items: [
+            { FunctionARN: $arn, EventType: "viewer-request" },
+            { FunctionARN: $arn, EventType: "viewer-response" }
+        ]
+    }
+')
+
+DESIRED_CONTENT_FUNCTION_ASSOCIATIONS=$(jq -cn --arg arn "$FUNCTION_ARN" '
     { Quantity: 1, Items: [{ FunctionARN: $arn, EventType: "viewer-request" }] }
 ')
 
-MD_BEHAVIOR=$(jq -cn --arg originId "$CONTENT_ORIGIN_ID" --arg cachePolicyId "$CACHING_DISABLED_POLICY_ID" --argjson functionAssociations "$DESIRED_FUNCTION_ASSOCIATIONS" '
+MD_BEHAVIOR=$(jq -cn --arg originId "$CONTENT_ORIGIN_ID" --arg cachePolicyId "$CACHING_DISABLED_POLICY_ID" --argjson functionAssociations "$DESIRED_CONTENT_FUNCTION_ASSOCIATIONS" '
     {
         PathPattern: "*.md",
         TargetOriginId: $originId,
@@ -240,7 +253,7 @@ DESIRED_BEHAVIOR_ITEMS=$(jq -cn --argjson template "$MD_BEHAVIOR" --argjson patt
 echo "Updating distribution: content origin + *.md/llms.txt/robots.txt/sitemap.xml behaviors + site-router associations + CustomErrorResponses removal + HTTP/2+3 & compression..."
 jq \
     --argjson contentOrigin "$DESIRED_CONTENT_ORIGIN" \
-    --argjson functionAssociations "$DESIRED_FUNCTION_ASSOCIATIONS" \
+    --argjson defaultFunctionAssociations "$DESIRED_DEFAULT_FUNCTION_ASSOCIATIONS" \
     --argjson behaviorItems "$DESIRED_BEHAVIOR_ITEMS" \
     --argjson managedPatterns "$MANAGED_PATTERNS" \
     '
@@ -252,7 +265,7 @@ jq \
     | .Origins = { Quantity: ($origins | length), Items: $origins }
     | .CacheBehaviors = { Quantity: ($behaviors | length), Items: $behaviors }
     | .DefaultCacheBehavior.Compress = true
-    | .DefaultCacheBehavior.FunctionAssociations = $functionAssociations
+    | .DefaultCacheBehavior.FunctionAssociations = $defaultFunctionAssociations
     | .CustomErrorResponses = { Quantity: 0, Items: [] }
 ' "$CURRENT" > "$NEW_CONFIG"
 

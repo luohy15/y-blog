@@ -208,13 +208,6 @@ function escapeXmlAttribute(value) {
   return escapeXmlText(value).replace(/"/g, '&quot;');
 }
 
-// Entry titles are inserted as HTML text; keep angle brackets escaped while
-// leaving `&` in ordinary prose (`macOS & iOS`) literal, matching the raw
-// title string in the preview output.
-function escapeHtmlTitle(value) {
-  return value.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
 async function buildEntries(posts) {
   const sorted = [...posts].sort((a, b) => {
     if (a.create_time !== b.create_time) return a.create_time < b.create_time ? 1 : -1;
@@ -398,7 +391,7 @@ function renderFeedPreview(entries, feedUpdated) {
   const entryHtml = entries
     .map(
       (entry) => `<div class="entry">
-<h2 class="entry-title"><a href="${escapeXmlAttribute(entry.permalink)}">${escapeHtmlTitle(entry.title)}</a></h2>
+<h2 class="entry-title"><a href="${escapeXmlAttribute(entry.permalink)}">${escapeXmlText(entry.title)}</a></h2>
 <span class="entry-date">${entry.published.slice(0, 10)}</span><div class="entry-content">${entry.html}</div>
 </div>`,
     )

@@ -98,27 +98,40 @@ publishes do not rebuild the site:
   `--exclude "*.xsl"` so the legacy S3 `feed.xsl` object is not deleted. A
   separate hourly workflow regenerates and uploads both files and invalidates
   `/feed*` (content publishes do not rebuild the site; about 730 invalidations a
-  month stays within CloudFront's free tier).
+  month stays within CloudFront's free tier). `scripts/configure-cloudfront.sh`
+  keeps the default behavior associated as viewer-request plus viewer-response
+  while the four content behaviors stay viewer-request only.
 - **Browser preview.** Browsers get a styled static HTML preview at `/feed.xml`
-  through edge content negotiation, not XSLT: the user's browser ignored the
-  `xml-stylesheet` processing instruction, so the earlier XSLT attempt
-  (`/feed.xsl`, `text/xsl`) was abandoned and removed. The CloudFront
+  through HTTP content negotiation, not XSLT. The tested root cause is the feed
+  media type: Chromium renders `application/atom+xml` as plain text without
+  parsing XML or its `xml-stylesheet` processing instruction, while
+  `application/xml` still parses but Chrome 158 (2026-11-17) removed XSLT and
+  later browsers plan the same, so the earlier XSLT stylesheet approach was
+  abandoned and its local source and upload step were removed. The CloudFront
   `site-router` viewer-request function rewrites `/feed.xml` to
-  `/feed-preview.html` when `Accept` contains `text/html` (case-insensitive) and
-  neither `application/atom+xml` nor `application/rss+xml`; feed readers,
-  `*/*`, curl and requests without `Accept` keep `/feed.xml`. The browser
-  address stays `/feed.xml`, and because the site-router URI rewrite is part of
-  the cache key, the Atom feed and HTML preview are cached separately without
-  adding `Accept` to the cache policy. `scripts/generate-feed.mjs` writes both
-  deterministic outputs from the same entries in one run: pure Atom
-  `dist/feed.xml` with no processing instruction, and a self-contained
-  `dist/feed-preview.html` (inline CSS with `prefers-color-scheme`, no
-  JavaScript or external assets) listing the feed title, subtitle, update time,
-  site and feed links, and 20 entries with titles linked to their permalinks,
-  dates and rendered bodies. Publishing requires manually updating the live
-  `site-router` function in addition to the site assets. The legacy `feed.xsl`
-  object already in S3 is left untouched: the local source and upload step were
-  removed while `deploy.sh` retains `--exclude "*.xsl"`.
+  `/feed-preview.html` when the RFC 9110 `Accept` header gives `text/html` a
+  quality value strictly greater than the highest quality value among
+  `application/atom+xml`, `application/rss+xml`, `application/xml` and
+  `text/xml`, and when `Sec-Fetch-Mode`, if present, is `navigate`. Browser
+  navigations using the default `Accept` hit the preview; readers, `*/*`, ties,
+  `q=0`, curl and requests without `Accept` keep `/feed.xml`. Only the exact
+  `/feed-preview.html` path bypasses the SPA fallback; unknown `.html` paths
+  still resolve to `/index.html`. The browser address stays `/feed.xml`. The
+  site-router URI rewrite keeps `/feed.xml` (Atom) and `/feed-preview.html`
+  (HTML) in separate cache keys without adding `Accept` to the cache policy,
+  and a viewer-response branch sets `Vary: Accept` on both feed responses so
+  browsers and shared caches do not reuse one representation for another
+  `Accept`. `scripts/generate-feed.mjs` writes both deterministic outputs from
+  the same entries in one run: pure Atom `dist/feed.xml` with no processing
+  instruction, and a self-contained `dist/feed-preview.html` (inline CSS with
+  `prefers-color-scheme`, no JavaScript or external assets) listing the feed
+  title, subtitle, update time, site and feed links, and 20 entries with
+  HTML-escaped titles linked to their permalinks, dates and rendered bodies.
+  Publishing requires updating the live `site-router` function and distribution
+  function associations through `scripts/configure-cloudfront.sh` in addition
+  to the site assets. The legacy `feed.xsl` object already in S3 is left
+  untouched: the local source and upload step were removed while `deploy.sh`
+  retains `--exclude "*.xsl"`.
 - **Discovery.** A static autodiscovery link in `index.html` and a Feed anchor in
   the header, with `nav.feed` in every language map, pointing at `/feed.xml`.
 - **Not taken:** per-language feeds, tag feeds, JSON Feed, a `/rss.xml` alias.
@@ -135,15 +148,17 @@ Run from the worktree root; network access to `cdn.luohy15.com` is required.
 | F4 | `renderEntryContent` absolutizes relative markdown and raw HTML images, drops h1, and keeps body text. |
 | F5 | Generating twice yields identical bytes (`sha256sum`). |
 | F6 | Autodiscovery link is present in `index.html` and `dist/index.html`; the header anchors to `/feed.xml`; `nav.feed` exists in all four language maps. |
-| F7 | `dist/feed-preview.html` is self-contained HTML (`<!DOCTYPE html>`, `<meta charset="utf-8">`, inline `prefers-color-scheme` CSS, no `<script>`) with 20 entries carrying titles, permalinks and rendered bodies; `dist/feed.xml` has no `xml-stylesheet` instruction. |
-| D1 | `curl -sSI https://luohy15.com/feed.xml` returns 200 with `content-type: application/atom+xml; charset=utf-8` and `cache-control: public, max-age=3600`. |
+| F7 | `dist/feed-preview.html` is self-contained HTML (`<!DOCTYPE html>`, `<meta charset="utf-8">`, inline `prefers-color-scheme` CSS, no `<script>`) with 20 entries carrying HTML-escaped titles, permalinks and rendered bodies whose decoded titles match the feed; `dist/feed.xml` has no `xml-stylesheet` instruction. |
+| F8 | `site-router` serves the preview only when `text/html`'s `Accept` q strictly beats the XML feed types and `Sec-Fetch-Mode`, if present, is `navigate`; `/feed-preview.html` passes through while `/missing.html` and `/feed.xsl` fall back to `/index.html`; viewer-response adds `Vary: Accept` to `/feed.xml` and `/feed-preview.html` only. |
+| F9 | `configure-cloudfront.sh` configures the default behavior with `site-router` viewer-request and viewer-response associations and keeps each content behavior on viewer-request only. |
+| D1 | `curl -sSI https://luohy15.com/feed.xml` returns 200 with `content-type: application/atom+xml; charset=utf-8`, `cache-control: public, max-age=3600` and `vary` containing `Accept`. |
 | D2 | The live feed parses with `xmllint` and has 20 entries. |
 | D3 | The first entry's alternate link and first image source both return 200. |
-| D4 | `curl` with a browser `Accept` (`text/html,...`) to `https://luohy15.com/feed.xml` returns 200 `text/html` starting with `<!DOCTYPE html>` and listing 20 entries; the reader `Accept` response stays Atom, and repeated alternating requests do not cross types. |
-| D5 | `https://luohy15.com/feed-preview.html` returns 200 `text/html; charset=utf-8` with `max-age=3600`, byte-identical to D4's response. |
+| D4 | `curl` with a browser `Accept` (`text/html,...`) to `https://luohy15.com/feed.xml` returns 200 `content-type: text/html; charset=utf-8`, `vary` containing `Accept`, body starting with `<!DOCTYPE html>` and listing 20 entries; the reader `Accept` response stays Atom with `Vary: Accept`, and repeated alternating requests do not cross types. |
+| D5 | `https://luohy15.com/feed-preview.html` returns 200 `content-type: text/html; charset=utf-8`, `vary` containing `Accept` and `max-age=3600`, byte-identical to D4's response. |
 
-F1-F7 are local build checks; D1-D5 run after the deploy under a named-candidate
-authorization.
+F1-F9 are local build and configuration checks; D1-D5 run after the deploy
+under a named-candidate authorization.
 
 ## Out of Scope
 
