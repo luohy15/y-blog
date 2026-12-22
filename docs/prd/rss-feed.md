@@ -40,11 +40,11 @@ publishes do not rebuild the site:
 - **Discovery.** An autodiscovery `<link rel="alternate"
   type="application/atom+xml">` in the document head and a Feed nav link on
   every page.
-- **Serving.** `application/atom+xml; charset=utf-8` with a one-hour cache, from
-  the same host and bucket as the site. The explicit charset matters: browsers do
-  not use the XML parser for feed media types, render the body as plain text, and
-  fall back to windows-1252 when the header carries no charset, which garbles the
-  Chinese content.
+- **Serving.** `application/xml; charset=utf-8` for every request, regardless of
+  the `Accept` header, with a one-hour cache, from the same host and bucket as
+  the site. No content negotiation, no `Vary: Accept` and no HTML preview. The
+  body remains valid Atom 1.0; the explicit charset avoids a windows-1252
+  fallback that would garble Chinese content.
 
 ## User Stories
 
@@ -88,50 +88,38 @@ publishes do not rebuild the site:
 - **Deterministic output.** No build timestamp anywhere in the feed; the feed
   `updated` comes from content. Generating twice from unchanged content yields
   identical bytes.
-- **Automation.** `npm run build` writes `dist/feed.xml` and
-  `dist/feed-preview.html` after `vite build`, fails on any fetch or render error,
-  and `scripts/deploy.sh` uploads `feed.xml` with
-  `Content-Type: application/atom+xml; charset=utf-8` and `max-age=3600`, and
-  `feed-preview.html` with `Content-Type: text/html; charset=utf-8` and
-  `max-age=3600` through a dedicated copy (excluded from the generic `*.html`
-  sync so its charset is explicit right after deploy). The non-HTML sync keeps
-  `--exclude "*.xsl"` so the legacy S3 `feed.xsl` object is not deleted. A
-  separate hourly workflow regenerates and uploads both files and invalidates
-  `/feed*` (content publishes do not rebuild the site; about 730 invalidations a
-  month stays within CloudFront's free tier). `scripts/configure-cloudfront.sh`
-  keeps the default behavior associated as viewer-request plus viewer-response
-  while the four content behaviors stay viewer-request only.
-- **Browser preview.** Browsers get a styled static HTML preview at `/feed.xml`
-  through HTTP content negotiation, not XSLT. The tested root cause is the feed
-  media type: Chromium renders `application/atom+xml` as plain text without
-  parsing XML or its `xml-stylesheet` processing instruction, while
-  `application/xml` still parses but Chrome 158 (2026-11-17) removed XSLT and
-  later browsers plan the same, so the earlier XSLT stylesheet approach was
-  abandoned and its local source and upload step were removed. The CloudFront
-  `site-router` viewer-request function rewrites `/feed.xml` to
-  `/feed-preview.html` when the RFC 9110 `Accept` header gives `text/html` a
-  quality value strictly greater than the highest quality value among
-  `application/atom+xml`, `application/rss+xml`, `application/xml` and
-  `text/xml`, and when `Sec-Fetch-Mode`, if present, is `navigate`. Browser
-  navigations using the default `Accept` hit the preview; readers, `*/*`, ties,
-  `q=0`, curl and requests without `Accept` keep `/feed.xml`. Only the exact
-  `/feed-preview.html` path bypasses the SPA fallback; unknown `.html` paths
-  still resolve to `/index.html`. The browser address stays `/feed.xml`. The
-  site-router URI rewrite keeps `/feed.xml` (Atom) and `/feed-preview.html`
-  (HTML) in separate cache keys without adding `Accept` to the cache policy,
-  and a viewer-response branch sets `Vary: Accept` on both feed responses so
-  browsers and shared caches do not reuse one representation for another
-  `Accept`. `scripts/generate-feed.mjs` writes both deterministic outputs from
-  the same entries in one run: pure Atom `dist/feed.xml` with no processing
-  instruction, and a self-contained `dist/feed-preview.html` (inline CSS with
-  `prefers-color-scheme`, no JavaScript or external assets) listing the feed
-  title, subtitle, update time, site and feed links, and 20 entries with
-  HTML-escaped titles linked to their permalinks, dates and rendered bodies.
-  Publishing requires updating the live `site-router` function and distribution
-  function associations through `scripts/configure-cloudfront.sh` in addition
-  to the site assets. The legacy `feed.xsl` object already in S3 is left
-  untouched: the local source and upload step were removed while `deploy.sh`
-  retains `--exclude "*.xsl"`.
+- **Automation.** `npm run build` writes only `dist/feed.xml` after `vite build`,
+  fails on any fetch or render error, and `scripts/deploy.sh` uploads `feed.xml`
+  during the HTML/TXT/XML sync and then re-uploads it through a dedicated copy
+  with `Content-Type: application/xml; charset=utf-8` and `max-age=3600` so its
+  charset is explicit. The HTML/TXT/XML sync keeps `--exclude
+  "feed-preview.html"` and the non-HTML sync keeps `--exclude "*.xsl"` so
+  `--delete` does not remove the legacy S3 `feed-preview.html` or `feed.xsl`
+  objects. A
+  separate hourly workflow regenerates and uploads `feed.xml` and invalidates
+  `/feed.xml` (content publishes do not rebuild the site; about 730
+  invalidations a month stays within CloudFront's free tier).
+  `scripts/configure-cloudfront.sh` associates `site-router` as
+  viewer-request only on the default behavior and the four content behaviors,
+  with no viewer-response association.
+- **Browser view.** `/feed.xml` is served as `application/xml` so browsers show
+  the native XML tree (with Chrome's "does not appear to have any style
+  information" notice), matching Simon Willison's feed
+  (`https://simonwillison.net/atom/entries/`), which returns
+  `application/xml; charset=utf-8` with no `Vary` for browsers, readers and
+  requests without `Accept`. There is no XSLT stylesheet (`xml-stylesheet`),
+  custom HTML preview or `Accept` negotiation. The HTTP media type is the
+  generic `application/xml` rather than the RFC 4287 registered
+  `application/atom+xml`; that tradeoff is accepted because `application/xml`
+  is what makes Chromium parse the document as XML instead of plain text, while
+  the body stays valid Atom 1.0 and feedparser parses it. `site-router` only
+  rewrites site routes: `/feed.xml` carries an allowed site extension (`xml`)
+  and passes through unchanged for every `Accept`. Existing `feed-preview.html`
+  and `feed.xsl` objects in S3 are left untouched, and old `/feed-preview.html`
+  requests fall back to `/index.html` like any unknown `.html` path. The
+  `site-router` handler keeps a no-op `event.response` guard so a viewer-response
+  invocation during the window where an older distribution association is still
+  propagating cannot turn the response into the request object.
 - **Discovery.** A static autodiscovery link in `index.html` and a Feed anchor in
   the header, with `nav.feed` in every language map, pointing at `/feed.xml`.
 - **Not taken:** per-language feeds, tag feeds, JSON Feed, a `/rss.xml` alias.
@@ -148,16 +136,14 @@ Run from the worktree root; network access to `cdn.luohy15.com` is required.
 | F4 | `renderEntryContent` absolutizes relative markdown and raw HTML images, drops h1, and keeps body text. |
 | F5 | Generating twice yields identical bytes (`sha256sum`). |
 | F6 | Autodiscovery link is present in `index.html` and `dist/index.html`; the header anchors to `/feed.xml`; `nav.feed` exists in all four language maps. |
-| F7 | `dist/feed-preview.html` is self-contained HTML (`<!DOCTYPE html>`, `<meta charset="utf-8">`, inline `prefers-color-scheme` CSS, no `<script>`) with 20 entries carrying HTML-escaped titles, permalinks and rendered bodies whose decoded titles match the feed; `dist/feed.xml` has no `xml-stylesheet` instruction. |
-| F8 | `site-router` serves the preview only when `text/html`'s `Accept` q strictly beats the XML feed types and `Sec-Fetch-Mode`, if present, is `navigate`; `/feed-preview.html` passes through while `/missing.html` and `/feed.xsl` fall back to `/index.html`; viewer-response adds `Vary: Accept` to `/feed.xml` and `/feed-preview.html` only. |
-| F9 | `configure-cloudfront.sh` configures the default behavior with `site-router` viewer-request and viewer-response associations and keeps each content behavior on viewer-request only. |
-| D1 | `curl -sSI https://luohy15.com/feed.xml` returns 200 with `content-type: application/atom+xml; charset=utf-8`, `cache-control: public, max-age=3600` and `vary` containing `Accept`. |
-| D2 | The live feed parses with `xmllint` and has 20 entries. |
-| D3 | The first entry's alternate link and first image source both return 200. |
-| D4 | `curl` with a browser `Accept` (`text/html,...`) to `https://luohy15.com/feed.xml` returns 200 `content-type: text/html; charset=utf-8`, `vary` containing `Accept`, body starting with `<!DOCTYPE html>` and listing 20 entries; the reader `Accept` response stays Atom with `Vary: Accept`, and repeated alternating requests do not cross types. |
-| D5 | `https://luohy15.com/feed-preview.html` returns 200 `content-type: text/html; charset=utf-8`, `vary` containing `Accept` and `max-age=3600`, byte-identical to D4's response. |
+| F7 | `npm run build` no longer writes `dist/feed-preview.html`; `dist/feed.xml` has no `xml-stylesheet` instruction. |
+| F8 | `site-router` passes `/feed.xml` through unchanged for every `Accept` (browser, reader, `*/*`, missing, `TEXT/HTML`), has no viewer-response branch or `Vary`, `/feed-preview.html`, `/missing.html` and `/feed.xsl` fall back to `/index.html`, and other site/content routes are unchanged. |
+| F9 | `configure-cloudfront.sh` configures the default behavior and each content behavior with `site-router` viewer-request only (Quantity 1); no viewer-response association. |
+| D1 | Browser `Accept`, reader `Accept`, `*/*` and no-`Accept` requests to `https://luohy15.com/feed.xml` all return 200 with `content-type: application/xml; charset=utf-8`, no `vary`, `cache-control: public, max-age=3600` and byte-identical bodies; `xmllint` passes and there are 20 entries. |
+| D2 | `feedparser` parses the browser and reader responses (`bozo=False`, `atom10`, 20 entries); the y-agent RSS fetch with `Accept: */*` and `select_feed_body` still work (20/20); opening `https://luohy15.com/feed.xml` in Chrome shows the XML tree and the "does not appear to have any style information" notice. |
+| D3 | Existing site/content routes (`/`, `/writing`, a dated post URL, `/llms.txt`, `/robots.txt`) keep their status and content types; autodiscovery and header Feed links are unchanged. |
 
-F1-F9 are local build and configuration checks; D1-D5 run after the deploy
+F1-F9 are local build and configuration checks; D1-D3 run after the deploy
 under a named-candidate authorization.
 
 ## Out of Scope

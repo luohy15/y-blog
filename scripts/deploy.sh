@@ -36,8 +36,9 @@ aws s3 sync "$STATIC_DIR" "s3://$WEB_BUCKET_NAME" \
     --exclude "*.xml" \
     --exclude "*.xsl"
 
-# Sync HTML/TXT/XML files with short cache; the feed preview is uploaded
-# separately below so its content type carries the charset.
+# Sync HTML/TXT/XML files with short cache; keep feed-preview.html excluded so
+# --delete does not remove the legacy preview object still in S3. feed.xml is
+# re-uploaded separately below so its content type carries the charset.
 aws s3 sync "$STATIC_DIR" "s3://$WEB_BUCKET_NAME" \
     $PROFILE_FLAG \
     --delete \
@@ -55,18 +56,9 @@ echo "Static files deployed!"
 if [ -f "$STATIC_DIR/feed.xml" ]; then
     aws s3 cp "$STATIC_DIR/feed.xml" "s3://$WEB_BUCKET_NAME/feed.xml" \
         $PROFILE_FLAG \
-        --content-type "application/atom+xml; charset=utf-8" \
+        --content-type "application/xml; charset=utf-8" \
         --cache-control "public, max-age=3600"
     echo "Feed uploaded"
-fi
-
-# The browser preview needs the HTML content type with an explicit charset.
-if [ -f "$STATIC_DIR/feed-preview.html" ]; then
-    aws s3 cp "$STATIC_DIR/feed-preview.html" "s3://$WEB_BUCKET_NAME/feed-preview.html" \
-        $PROFILE_FLAG \
-        --content-type "text/html; charset=utf-8" \
-        --cache-control "public, max-age=3600"
-    echo "Feed preview uploaded"
 fi
 
 # Invalidate CloudFront cache

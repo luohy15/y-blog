@@ -4,7 +4,7 @@
 // Runs after `vite build` (npm run build) and from the hourly feed workflow.
 
 import { mkdir, writeFile } from 'node:fs/promises';
-import { basename, dirname, extname, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
@@ -284,141 +284,6 @@ ${entryXml}
 `;
 }
 
-const FEED_PREVIEW_STYLES = `
-          :root {
-            color-scheme: light dark;
-            --bg: #ffffff;
-            --fg: #1a1a1a;
-            --muted: #5f6368;
-            --border: #e5e7eb;
-            --link: #0b5cad;
-            --code-bg: #f5f5f5;
-          }
-          @media (prefers-color-scheme: dark) {
-            :root {
-              --bg: #14161a;
-              --fg: #e8eaed;
-              --muted: #9aa0a6;
-              --border: #2c313a;
-              --link: #8ab4f8;
-              --code-bg: #1f232a;
-            }
-          }
-          * { box-sizing: border-box; }
-          body {
-            margin: 0;
-            padding: 2rem 1rem 4rem;
-            background: var(--bg);
-            color: var(--fg);
-            font: 16px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-          }
-          .feed {
-            max-width: 760px;
-            margin: 0 auto;
-          }
-          .feed-header {
-            border-bottom: 1px solid var(--border);
-            padding-bottom: 1.5rem;
-            margin-bottom: 2rem;
-          }
-          .feed-title {
-            margin: 0 0 0.5rem;
-            font-size: 1.9rem;
-            line-height: 1.25;
-          }
-          .feed-title a { color: inherit; text-decoration: none; }
-          .feed-subtitle {
-            margin: 0 0 1rem;
-            color: var(--muted);
-          }
-          .feed-meta {
-            margin: 0;
-            font-size: 0.9rem;
-            color: var(--muted);
-          }
-          .feed-meta a { color: var(--link); }
-          .entry {
-            border-bottom: 1px solid var(--border);
-            padding: 1.75rem 0;
-          }
-          .entry-title {
-            margin: 0 0 0.35rem;
-            font-size: 1.35rem;
-            line-height: 1.3;
-          }
-          .entry-title a { color: var(--fg); text-decoration: none; }
-          .entry-title a:hover { text-decoration: underline; }
-          .entry-date {
-            display: block;
-            margin-bottom: 1rem;
-            font-size: 0.9rem;
-            color: var(--muted);
-          }
-          .entry-content img { max-width: 100%; height: auto; }
-          .entry-content a { color: var(--link); }
-          .entry-content pre {
-            overflow-x: auto;
-            padding: 1rem;
-            background: var(--code-bg);
-            border-radius: 6px;
-          }
-          .entry-content code {
-            font: 0.9em/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-          }
-          .entry-content pre code { font-size: 0.85rem; }
-          .entry-content blockquote {
-            margin: 1rem 0;
-            padding-left: 1rem;
-            border-left: 3px solid var(--border);
-            color: var(--muted);
-          }
-          .entry-content table {
-            display: block;
-            overflow-x: auto;
-            border-collapse: collapse;
-          }
-          .entry-content th,
-          .entry-content td {
-            padding: 0.4rem 0.6rem;
-            border: 1px solid var(--border);
-          }
-          .entry-content hr {
-            border: 0;
-            border-top: 1px solid var(--border);
-          }`;
-
-function renderFeedPreview(entries, feedUpdated) {
-  const entryHtml = entries
-    .map(
-      (entry) => `<div class="entry">
-<h2 class="entry-title"><a href="${escapeXmlAttribute(entry.permalink)}">${escapeXmlText(entry.title)}</a></h2>
-<span class="entry-date">${entry.published.slice(0, 10)}</span><div class="entry-content">${entry.html}</div>
-</div>`,
-    )
-    .join('\n');
-
-  return `<!DOCTYPE html>
-<html lang="${FEED_LANGUAGE}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeXmlText(FEED_TITLE)} · Feed</title>
-<style>${FEED_PREVIEW_STYLES}
-        </style>
-</head>
-<body><div class="feed">
-<div class="feed-header">
-<h1 class="feed-title"><a href="${SITE_ORIGIN}/">${escapeXmlText(FEED_TITLE)}</a></h1>
-<p class="feed-subtitle">${escapeXmlText(FEED_SUBTITLE)}</p>
-<p class="feed-meta">
-              Updated ${feedUpdated} · <a href="${SITE_ORIGIN}/">Site</a> · <a href="${FEED_URL}">Atom feed</a></p>
-</div>
-${entryHtml}
-</div></body>
-</html>
-`;
-}
-
 export async function generateFeedOutputs() {
   const indexUrl = `${CDN_BASE}/index.jsonl`;
   const posts = parseIndex(await fetchText(indexUrl));
@@ -432,14 +297,11 @@ export async function generateFeedOutputs() {
     entries[0].updated,
   );
 
-  return {
-    feed: renderFeed(entries, feedUpdated),
-    preview: renderFeedPreview(entries, feedUpdated),
-  };
+  return renderFeed(entries, feedUpdated);
 }
 
 export async function generateFeed() {
-  return (await generateFeedOutputs()).feed;
+  return generateFeedOutputs();
 }
 
 function parseArgs(argv) {
@@ -459,18 +321,12 @@ function parseArgs(argv) {
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
-  const { feed, preview } = await generateFeedOutputs();
+  const feed = await generateFeedOutputs();
   const outPath = resolve(options.out);
-  const previewPath = resolve(
-    dirname(options.out),
-    `${basename(options.out, extname(options.out))}-preview.html`,
-  );
   await mkdir(dirname(outPath), { recursive: true });
   await writeFile(outPath, feed);
-  await writeFile(previewPath, preview);
   const entryCount = (feed.match(/<entry>/g) || []).length;
   console.log(`Wrote ${entryCount} entries to ${outPath} (${Buffer.byteLength(feed)} bytes)`);
-  console.log(`Wrote preview to ${previewPath} (${Buffer.byteLength(preview)} bytes)`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

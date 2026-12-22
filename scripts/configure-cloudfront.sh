@@ -13,13 +13,10 @@ set -euo pipefail
 #    the exact paths `/llms.txt`, `/robots.txt`, and `/sitemap.xml`.
 #  - create-or-update the `site-router` CloudFront Function (cloudfront-js-2.0,
 #    see cloudfront/site-router.js) and publish it to LIVE. Associate it as
-#    viewer-request with the default behavior (SPA fallback for human routes
-#    and feed Accept negotiation) and all four content behaviors (home/dated/
-#    retired-tag routing for `.md` requests and pass-through for the other
-#    three; see the function file's own header for the exact rules). Associate
-#    it as viewer-response with the default behavior only, so the `/feed.xml`
-#    and `/feed-preview.html` responses carry `Vary: Accept`; content
-#    behaviors keep only the viewer-request association.
+#    viewer-request with the default behavior (SPA fallback for human routes)
+#    and all four content behaviors (home/dated/retired-tag routing for `.md`
+#    requests and pass-through for the other three; see the function file's
+#    own header for the exact rules). No viewer-response association is used.
 #  - remove CustomErrorResponses entirely (Quantity 0): once the function
 #    guarantees every extensionless human route already resolves to
 #    /index.html before the origin sees it, the old distribution-wide
@@ -215,13 +212,7 @@ DESIRED_CONTENT_ORIGIN=$(jq -cn --arg id "$CONTENT_ORIGIN_ID" --arg domain "$CON
 ')
 
 DESIRED_DEFAULT_FUNCTION_ASSOCIATIONS=$(jq -cn --arg arn "$FUNCTION_ARN" '
-    {
-        Quantity: 2,
-        Items: [
-            { FunctionARN: $arn, EventType: "viewer-request" },
-            { FunctionARN: $arn, EventType: "viewer-response" }
-        ]
-    }
+    { Quantity: 1, Items: [{ FunctionARN: $arn, EventType: "viewer-request" }] }
 ')
 
 DESIRED_CONTENT_FUNCTION_ASSOCIATIONS=$(jq -cn --arg arn "$FUNCTION_ARN" '
