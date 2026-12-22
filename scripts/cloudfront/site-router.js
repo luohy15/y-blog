@@ -4,6 +4,8 @@
 // S3 origin, OriginPath `/blog`). `/robots.txt` and `/sitemap.xml` carry
 // allowed site extensions (`txt`, `xml`) and pass through routeSiteRequest
 // unchanged, like `/llms.txt` does through routeContentRequest.
+// `/feed.xsl` is a site-origin stylesheet allowed via the `xsl` extension, so
+// it also passes through routeSiteRequest instead of falling back to the SPA.
 //
 // Two independent jobs, split by whether the request is a `.md`/`llms.txt`
 // content request or a normal site request:
@@ -31,7 +33,7 @@ var RETIRED_TAGS = { 'y-agent': 'ai-agent', 'ai-coding': 'ai-agent' };
 
 var SITE_ALLOWED_EXTENSIONS = [
     'txt', 'js', 'css', 'png', 'svg', 'ico', 'jpg', 'jpeg', 'gif',
-    'webp', 'json', 'xml', 'woff', 'woff2', 'map', 'pdf',
+    'webp', 'json', 'xml', 'xsl', 'woff', 'woff2', 'map', 'pdf',
 ];
 
 function isContentRequest(uri) {

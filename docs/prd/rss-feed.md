@@ -94,6 +94,15 @@ publishes do not rebuild the site:
   separate hourly workflow regenerates and uploads only `/feed.xml` (content
   publishes do not rebuild the site; about 730 invalidations a month stays within
   CloudFront's free tier).
+- **Browser preview.** The feed carries a fixed `xml-stylesheet` processing
+  instruction pointing at `https://luohy15.com/feed.xsl`, an XSLT 1.0 stylesheet
+  served from the site origin as `text/xsl; charset=utf-8` with a one-hour cache.
+  Browsers render the styled HTML preview; feed readers ignore the instruction,
+  so the Atom structure, entries and `application/atom+xml` media type stay
+  unchanged. Content negotiation by `Accept` was rejected because it makes one
+  URL vary by request headers. The CloudFront `site-router` function must allow
+  the `xsl` extension, which requires manually updating the live function in
+  addition to publishing the site assets.
 - **Discovery.** A static autodiscovery link in `index.html` and a Feed anchor in
   the header, with `nav.feed` in every language map, pointing at `/feed.xml`.
 - **Not taken:** per-language feeds, tag feeds, JSON Feed, a `/rss.xml` alias.

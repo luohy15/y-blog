@@ -32,7 +32,8 @@ aws s3 sync "$STATIC_DIR" "s3://$WEB_BUCKET_NAME" \
     --exclude "assets/*" \
     --exclude "*.html" \
     --exclude "*.txt" \
-    --exclude "*.xml"
+    --exclude "*.xml" \
+    --exclude "*.xsl"
 
 # Sync HTML/TXT/XML files with short cache
 aws s3 sync "$STATIC_DIR" "s3://$WEB_BUCKET_NAME" \
@@ -54,6 +55,15 @@ if [ -f "$STATIC_DIR/feed.xml" ]; then
         --content-type "application/atom+xml; charset=utf-8" \
         --cache-control "public, max-age=3600"
     echo "Feed uploaded"
+fi
+
+# The feed stylesheet needs the XSLT MIME type for browsers to render the preview.
+if [ -f "$STATIC_DIR/feed.xsl" ]; then
+    aws s3 cp "$STATIC_DIR/feed.xsl" "s3://$WEB_BUCKET_NAME/feed.xsl" \
+        $PROFILE_FLAG \
+        --content-type "text/xsl; charset=utf-8" \
+        --cache-control "public, max-age=3600"
+    echo "Feed stylesheet uploaded"
 fi
 
 # Invalidate CloudFront cache

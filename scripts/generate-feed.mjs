@@ -17,6 +17,7 @@ const CDN_BASE = 'https://cdn.luohy15.com/blog';
 const SITE_ORIGIN = 'https://luohy15.com';
 const FEED_URL = `${SITE_ORIGIN}/feed.xml`;
 const FEED_ID = 'tag:luohy15.com:blog/feed';
+const FEED_STYLESHEET_URL = `${SITE_ORIGIN}/feed.xsl`;
 
 // Site title as in index.html; subtitle is the author's own one-line
 // description from the About page.
@@ -281,6 +282,7 @@ export async function generateFeed() {
     .join('\n');
 
   return `<?xml version="1.0" encoding="utf-8"?>
+<?xml-stylesheet type="text/xsl" href="${FEED_STYLESHEET_URL}"?>
 <feed xmlns="http://www.w3.org/2005/Atom" xml:lang="${FEED_LANGUAGE}">
   <title>${escapeXmlText(FEED_TITLE)}</title>
   <subtitle>${escapeXmlText(FEED_SUBTITLE)}</subtitle>
