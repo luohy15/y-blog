@@ -24,7 +24,8 @@ aws s3 sync "$STATIC_DIR" "s3://$WEB_BUCKET_NAME" \
     --exclude "*" \
     --include "assets/*"
 
-# Sync other non-HTML files with long cache
+# Sync other non-HTML files with long cache; keep the xsl exclusion so the
+# legacy stylesheet object already in S3 is not deleted by --delete.
 aws s3 sync "$STATIC_DIR" "s3://$WEB_BUCKET_NAME" \
     $PROFILE_FLAG \
     --delete \
@@ -35,7 +36,8 @@ aws s3 sync "$STATIC_DIR" "s3://$WEB_BUCKET_NAME" \
     --exclude "*.xml" \
     --exclude "*.xsl"
 
-# Sync HTML/TXT/XML files with short cache
+# Sync HTML/TXT/XML files with short cache; the feed preview is uploaded
+# separately below so its content type carries the charset.
 aws s3 sync "$STATIC_DIR" "s3://$WEB_BUCKET_NAME" \
     $PROFILE_FLAG \
     --delete \
@@ -44,7 +46,8 @@ aws s3 sync "$STATIC_DIR" "s3://$WEB_BUCKET_NAME" \
     --include "*.html" \
     --include "*.txt" \
     --include "*.xml" \
-    --exclude "assets/*"
+    --exclude "assets/*" \
+    --exclude "feed-preview.html"
 
 echo "Static files deployed!"
 
@@ -57,13 +60,13 @@ if [ -f "$STATIC_DIR/feed.xml" ]; then
     echo "Feed uploaded"
 fi
 
-# The feed stylesheet needs the XSLT MIME type for browsers to render the preview.
-if [ -f "$STATIC_DIR/feed.xsl" ]; then
-    aws s3 cp "$STATIC_DIR/feed.xsl" "s3://$WEB_BUCKET_NAME/feed.xsl" \
+# The browser preview needs the HTML content type with an explicit charset.
+if [ -f "$STATIC_DIR/feed-preview.html" ]; then
+    aws s3 cp "$STATIC_DIR/feed-preview.html" "s3://$WEB_BUCKET_NAME/feed-preview.html" \
         $PROFILE_FLAG \
-        --content-type "text/xsl; charset=utf-8" \
+        --content-type "text/html; charset=utf-8" \
         --cache-control "public, max-age=3600"
-    echo "Feed stylesheet uploaded"
+    echo "Feed preview uploaded"
 fi
 
 # Invalidate CloudFront cache

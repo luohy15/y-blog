@@ -88,21 +88,37 @@ publishes do not rebuild the site:
 - **Deterministic output.** No build timestamp anywhere in the feed; the feed
   `updated` comes from content. Generating twice from unchanged content yields
   identical bytes.
-- **Automation.** `npm run build` writes `dist/feed.xml` after `vite build` and
-  fails on any fetch or render error, and `scripts/deploy.sh` uploads it with
-  `Content-Type: application/atom+xml; charset=utf-8` and `max-age=3600`. A
-  separate hourly workflow regenerates and uploads only `/feed.xml` (content
-  publishes do not rebuild the site; about 730 invalidations a month stays within
-  CloudFront's free tier).
-- **Browser preview.** The feed carries a fixed `xml-stylesheet` processing
-  instruction pointing at `https://luohy15.com/feed.xsl`, an XSLT 1.0 stylesheet
-  served from the site origin as `text/xsl; charset=utf-8` with a one-hour cache.
-  Browsers render the styled HTML preview; feed readers ignore the instruction,
-  so the Atom structure, entries and `application/atom+xml` media type stay
-  unchanged. Content negotiation by `Accept` was rejected because it makes one
-  URL vary by request headers. The CloudFront `site-router` function must allow
-  the `xsl` extension, which requires manually updating the live function in
-  addition to publishing the site assets.
+- **Automation.** `npm run build` writes `dist/feed.xml` and
+  `dist/feed-preview.html` after `vite build`, fails on any fetch or render error,
+  and `scripts/deploy.sh` uploads `feed.xml` with
+  `Content-Type: application/atom+xml; charset=utf-8` and `max-age=3600`, and
+  `feed-preview.html` with `Content-Type: text/html; charset=utf-8` and
+  `max-age=3600` through a dedicated copy (excluded from the generic `*.html`
+  sync so its charset is explicit right after deploy). The non-HTML sync keeps
+  `--exclude "*.xsl"` so the legacy S3 `feed.xsl` object is not deleted. A
+  separate hourly workflow regenerates and uploads both files and invalidates
+  `/feed*` (content publishes do not rebuild the site; about 730 invalidations a
+  month stays within CloudFront's free tier).
+- **Browser preview.** Browsers get a styled static HTML preview at `/feed.xml`
+  through edge content negotiation, not XSLT: the user's browser ignored the
+  `xml-stylesheet` processing instruction, so the earlier XSLT attempt
+  (`/feed.xsl`, `text/xsl`) was abandoned and removed. The CloudFront
+  `site-router` viewer-request function rewrites `/feed.xml` to
+  `/feed-preview.html` when `Accept` contains `text/html` (case-insensitive) and
+  neither `application/atom+xml` nor `application/rss+xml`; feed readers,
+  `*/*`, curl and requests without `Accept` keep `/feed.xml`. The browser
+  address stays `/feed.xml`, and because the site-router URI rewrite is part of
+  the cache key, the Atom feed and HTML preview are cached separately without
+  adding `Accept` to the cache policy. `scripts/generate-feed.mjs` writes both
+  deterministic outputs from the same entries in one run: pure Atom
+  `dist/feed.xml` with no processing instruction, and a self-contained
+  `dist/feed-preview.html` (inline CSS with `prefers-color-scheme`, no
+  JavaScript or external assets) listing the feed title, subtitle, update time,
+  site and feed links, and 20 entries with titles linked to their permalinks,
+  dates and rendered bodies. Publishing requires manually updating the live
+  `site-router` function in addition to the site assets. The legacy `feed.xsl`
+  object already in S3 is left untouched: the local source and upload step were
+  removed while `deploy.sh` retains `--exclude "*.xsl"`.
 - **Discovery.** A static autodiscovery link in `index.html` and a Feed anchor in
   the header, with `nav.feed` in every language map, pointing at `/feed.xml`.
 - **Not taken:** per-language feeds, tag feeds, JSON Feed, a `/rss.xml` alias.
@@ -119,16 +135,21 @@ Run from the worktree root; network access to `cdn.luohy15.com` is required.
 | F4 | `renderEntryContent` absolutizes relative markdown and raw HTML images, drops h1, and keeps body text. |
 | F5 | Generating twice yields identical bytes (`sha256sum`). |
 | F6 | Autodiscovery link is present in `index.html` and `dist/index.html`; the header anchors to `/feed.xml`; `nav.feed` exists in all four language maps. |
+| F7 | `dist/feed-preview.html` is self-contained HTML (`<!DOCTYPE html>`, `<meta charset="utf-8">`, inline `prefers-color-scheme` CSS, no `<script>`) with 20 entries carrying titles, permalinks and rendered bodies; `dist/feed.xml` has no `xml-stylesheet` instruction. |
 | D1 | `curl -sSI https://luohy15.com/feed.xml` returns 200 with `content-type: application/atom+xml; charset=utf-8` and `cache-control: public, max-age=3600`. |
 | D2 | The live feed parses with `xmllint` and has 20 entries. |
 | D3 | The first entry's alternate link and first image source both return 200. |
+| D4 | `curl` with a browser `Accept` (`text/html,...`) to `https://luohy15.com/feed.xml` returns 200 `text/html` starting with `<!DOCTYPE html>` and listing 20 entries; the reader `Accept` response stays Atom, and repeated alternating requests do not cross types. |
+| D5 | `https://luohy15.com/feed-preview.html` returns 200 `text/html; charset=utf-8` with `max-age=3600`, byte-identical to D4's response. |
 
-F1-F6 are local build checks; D1-D3 run after the deploy under a named-candidate
+F1-F7 are local build checks; D1-D5 run after the deploy under a named-candidate
 authorization.
 
 ## Out of Scope
 
 - Per-language feeds, tag feeds, JSON Feed, and a `/rss.xml` alias.
+- Deleting the legacy `feed.xsl` object already in S3; `deploy.sh` excludes
+  `*.xsl` so it stays.
 - Per-post language, author or draft metadata in `y-blog-content`.
 - Syntax highlighting and KaTeX rendering in feed content; entries keep those
   code blocks and math as source text.

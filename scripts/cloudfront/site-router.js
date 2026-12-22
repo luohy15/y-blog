@@ -4,8 +4,13 @@
 // S3 origin, OriginPath `/blog`). `/robots.txt` and `/sitemap.xml` carry
 // allowed site extensions (`txt`, `xml`) and pass through routeSiteRequest
 // unchanged, like `/llms.txt` does through routeContentRequest.
-// `/feed.xsl` is a site-origin stylesheet allowed via the `xsl` extension, so
-// it also passes through routeSiteRequest instead of falling back to the SPA.
+// Browser preview for `/feed.xml`: edge content negotiation rewrites a browser
+// request (Accept contains `text/html` and neither `application/atom+xml` nor
+// `application/rss+xml`, case-insensitive) to `/feed-preview.html`, a static
+// self-contained HTML preview of the same entries. Readers, curl, `*/*` and
+// requests without Accept keep `/feed.xml` unchanged. Because the URI rewrite
+// is part of the cache key, the Atom feed and HTML preview are cached
+// separately without adding Accept to the cache policy.
 //
 // Two independent jobs, split by whether the request is a `.md`/`llms.txt`
 // content request or a normal site request:
@@ -33,7 +38,7 @@ var RETIRED_TAGS = { 'y-agent': 'ai-agent', 'ai-coding': 'ai-agent' };
 
 var SITE_ALLOWED_EXTENSIONS = [
     'txt', 'js', 'css', 'png', 'svg', 'ico', 'jpg', 'jpeg', 'gif',
-    'webp', 'json', 'xml', 'xsl', 'woff', 'woff2', 'map', 'pdf',
+    'webp', 'json', 'xml', 'html', 'woff', 'woff2', 'map', 'pdf',
 ];
 
 function isContentRequest(uri) {
@@ -106,6 +111,23 @@ function routeContentRequest(request) {
     return request;
 }
 
+function wantsFeedPreview(headers) {
+    if (!headers || !headers.accept || !headers.accept.value) {
+        return false;
+    }
+    var accept = headers.accept.value.toLowerCase();
+    if (accept.indexOf('text/html') === -1) {
+        return false;
+    }
+    if (accept.indexOf('application/atom+xml') !== -1) {
+        return false;
+    }
+    if (accept.indexOf('application/rss+xml') !== -1) {
+        return false;
+    }
+    return true;
+}
+
 function routeSiteRequest(request) {
     var uri = request.uri;
     var lastSegment = uri.substring(uri.lastIndexOf('/') + 1);
@@ -126,6 +148,10 @@ function handler(event) {
     var request = event.request;
     if (isContentRequest(request.uri)) {
         return routeContentRequest(request);
+    }
+    if (request.uri === '/feed.xml' && wantsFeedPreview(request.headers)) {
+        request.uri = '/feed-preview.html';
+        return request;
     }
     return routeSiteRequest(request);
 }
